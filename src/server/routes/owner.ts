@@ -266,18 +266,29 @@ ownerRouter.get(
   handler(async (_req, res) => {
     const models = await withSystem(async (client) => {
       const result = await client.query(
-        `select id, provider_key, model_id, display_name, capability, min_duration_seconds, max_duration_seconds,
-                supported_durations, supports_reference_images, supports_image_to_video, credit_cost, is_enabled, config
-           from model_registry order by provider_key, capability, model_id`,
+        `select id, provider_key, model_id, display_name, version, capability,
+                description_ar, description_en, docs_url,
+                min_duration_seconds, max_duration_seconds, supported_durations,
+                supports_reference_images, supports_image_to_video,
+                supports_first_last_frame, supports_reference_video, supports_reference_audio,
+                supports_generate_audio, supports_edit_video, supports_extend_video, supports_draft_mode,
+                credit_cost, is_enabled, integration_verified, verified_at, config
+           from model_registry order by provider_key, capability, sort_order, model_id`,
       );
       return result.rows;
     });
     const live = await listModels();
     res.json({
-      models: models.map((row) => ({
-        ...row,
-        status: live.find((m) => m.providerKey === row.provider_key && m.modelId === row.model_id)?.status ?? 'not_configured',
-      })),
+      models: models.map((row) => {
+        const view = live.find((m) => m.providerKey === row.provider_key && m.modelId === row.model_id);
+        return {
+          ...row,
+          status: view?.status ?? 'not_configured',
+          available: view?.available ?? false,
+          resolutions: view?.resolutions ?? [],
+          aspectRatios: view?.aspectRatios ?? [],
+        };
+      }),
     });
   }),
 );

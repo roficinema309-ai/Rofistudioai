@@ -17,18 +17,15 @@ interface ProjectRow {
   targetDurationSeconds: number | null;
   status: string;
   updatedAt: string;
-  episodeCount: number;
-  sceneCount: number;
-  shotCount: number;
-  assetCount: number;
+  counts: { episodes: number; scenes: number; shots: number; assets: number };
 }
 
-const KINDS = ['film', 'series', 'ad', 'short', 'music_video', 'documentary', 'custom'];
+const KINDS = ['film', 'series', 'ad', 'image', 'video', 'audio', 'custom'];
 const AD_CATEGORIES = [
   'product', 'luxury', 'cinematic', 'fashion', 'food', 'automotive', 'real_estate',
   'technology', 'corporate', 'social_media', 'storytelling', 'promotional', 'custom',
 ];
-const ASPECTS = ['16:9', '9:16', '1:1', '4:5', '21:9', '4:3'];
+const ASPECTS = ['16:9', '9:16', '1:1', '4:5', '2.39:1'];
 const DURATIONS = [8, 15, 30, 45, 60, 90, 120, 180];
 
 export function ProjectsPage() {
@@ -205,10 +202,10 @@ export function ProjectsPage() {
                 </div>
                 {project.description && <p className="muted" style={{ marginTop: 10 }}>{project.description}</p>}
                 <div className="row" style={{ marginTop: 12, gap: 8 }}>
-                  <span className="badge">{t('projects.episodes')}: {project.episodeCount}</span>
-                  <span className="badge">{t('projects.scenes')}: {project.sceneCount}</span>
-                  <span className="badge">{t('projects.shots')}: {project.shotCount}</span>
-                  <span className="badge">{t('dashboard.assets')}: {project.assetCount}</span>
+                  <span className="badge">{t('projects.episodes')}: {project.counts?.episodes ?? 0}</span>
+                  <span className="badge">{t('projects.scenes')}: {project.counts?.scenes ?? 0}</span>
+                  <span className="badge">{t('projects.shots')}: {project.counts?.shots ?? 0}</span>
+                  <span className="badge">{t('dashboard.assets')}: {project.counts?.assets ?? 0}</span>
                 </div>
                 <div className="dim" style={{ marginTop: 10 }}>
                   {formatDate(pick<string>(project as unknown as Record<string, unknown>, 'updatedAt'))}

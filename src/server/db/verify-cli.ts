@@ -32,7 +32,6 @@ interface TableFacts {
   total: number;
   enabled: number;
   forced: number;
-  unforced: string[];
 }
 
 async function main(): Promise<void> {
@@ -86,21 +85,29 @@ async function main(): Promise<void> {
       await client.query<TableFacts>(
         `select count(*)::int as total,
                 count(*) filter (where c.relrowsecurity)::int as enabled,
-                count(*) filter (where c.relforcerowsecurity)::int as forced,
-                coalesce(
-                  array_agg(c.relname) filter (
-                    where c.relrowsecurity
-                      and not c.relforcerowsecurity
-                      and c.relname <> 'schema_migrations'
-                  ),
-                  '{}'::text[]
-                ) as unforced
+                count(*) filter (where c.relforcerowsecurity)::int as forced
            from pg_class c
            join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relkind = 'r'`,
       )
     ).rows[0];
     if (!tables) throw new Error('could not read table security flags');
+
+    // One row per table: aggregating into an array depends on the driver's type
+    // parsers, which do not map every PostgreSQL array OID back to a JS array.
+    const unforced = (
+      await client.query<{ relname: string }>(
+        `select c.relname
+           from pg_class c
+           join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = 'public'
+            and c.relkind = 'r'
+            and c.relrowsecurity
+            and not c.relforcerowsecurity
+            and c.relname <> 'schema_migrations'
+          order by c.relname`,
+      )
+    ).rows.map((row) => row.relname);
 
     const policies = (
       await client.query<{ count: number }>(
@@ -137,9 +144,9 @@ async function main(): Promise<void> {
     if (tables.enabled < tables.total) {
       problems.push(`${tables.total - tables.enabled} public table(s) have RLS disabled.`);
     }
-    if (tables.unforced.length) {
+    if (unforced.length) {
       problems.push(
-        `RLS is enabled but not FORCEd on ${tables.unforced.join(', ')}, so the owning role bypasses those policies.`,
+        `RLS is enabled but not FORCEd on ${unforced.join(', ')}, so the owning role bypasses those policies.`,
       );
     }
     if (tables.forced < tables.enabled) {

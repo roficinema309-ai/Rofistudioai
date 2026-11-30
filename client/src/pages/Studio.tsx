@@ -147,7 +147,7 @@ export function StudioPage() {
         <ErrorAlert error={catalog.error} />
         <ErrorAlert error={jobs.error} />
         {error && <Alert kind="error">{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
+        {notice && <Alert kind="ok">{notice}</Alert>}
 
         <div className="tabs">
           {TABS.map((tab) => (

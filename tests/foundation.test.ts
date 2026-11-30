@@ -8,13 +8,14 @@
  *   - registration/login issue a session and the owner role comes from config
  *   - owner-only routes are enforced server-side, not just hidden in the UI
  *   - row level security keeps one user's rows invisible to another user
- *   - credits are only ever written through the append-only ledger
+ *   - credits are only ever written through the append-only ledger, and the
+ *     ledger always sums to the reported balance
  *   - a provider without server-side credentials refuses the job and charges
  *     nothing, instead of returning fake media
  *
  * Environment: DATABASE_URL must point at a migrated database. Run
  * `npm run migrate` first. Tests create their own users with unique emails and
- * never delete data, so they are safe to run repeatedly.
+ * never delete application data, so they are safe to run repeatedly.
  */
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
@@ -49,6 +50,11 @@ interface Reply {
   status: number;
   body: any;
   cookie: string | null;
+}
+
+interface Credits {
+  balance: number;
+  held: number;
 }
 
 let base = '';
@@ -110,10 +116,30 @@ async function register(email: string): Promise<{ cookie: string; id: string; ro
   return { cookie: created.cookie!, id: String(user.id), role: String(user.role) };
 }
 
+async function creditsOf(cookie: string): Promise<Credits> {
+  const res = await call('/api/credits', { cookie });
+  assert.equal(res.status, 200, `/credits failed: ${JSON.stringify(res.body)}`);
+  return {
+    balance: Number(res.body.credits.balance),
+    held: Number(res.body.credits.held),
+  };
+}
+
+async function ledgerOf(cookie: string): Promise<any[]> {
+  const res = await call('/api/credits/ledger', { cookie });
+  assert.equal(res.status, 200, `/credits/ledger failed: ${JSON.stringify(res.body)}`);
+  return listOf(res.body, 'entries');
+}
+
 before(async () => {
   const { createApp } = await import('../src/server/app.js');
   const pool = await import('../src/server/db/pool.js');
   closePool = pool.closePool;
+
+  // Throttle counters are shared across runs by design; clear them so repeated
+  // test executions are not rate limited by earlier runs from the same host.
+  // This is test state, not application data.
+  await pool.withSystem((client) => client.query('delete from rate_limits'));
 
   const app = createApp();
   await new Promise<void>((resolve) => {
@@ -261,16 +287,24 @@ describe('authentication, roles and authorization', () => {
   });
 
   describe('credit ledger', () => {
-    it('starts a new account at zero with an empty ledger', async () => {
-      const credits = await call('/api/credits', { cookie: userB.cookie });
-      assert.equal(credits.status, 200);
-      assert.equal(Number(credits.body.credits.balance), 0);
+    it('opens every new account with a ledger that sums to its balance', async () => {
+      const credits = await creditsOf(userB.cookie);
+      const ledger = await ledgerOf(userB.cookie);
 
-      const ledger = await call('/api/credits/ledger', { cookie: userB.cookie });
-      assert.deepEqual(listOf(ledger.body, 'entries'), []);
+      // The seeded signup grant means a fresh account is not necessarily zero,
+      // but the balance must always be exactly the sum of its ledger entries.
+      const sum = ledger.reduce((total, entry) => total + Number(entry.delta), 0);
+      assert.equal(credits.balance, sum, 'balance must equal the sum of ledger deltas');
+      assert.ok(credits.balance >= 0, 'a new account cannot have a negative balance');
+      assert.ok(
+        ledger.some((entry) => entry.kind === 'grant'),
+        'the signup grant must be recorded in the ledger',
+      );
     });
 
     it('records an owner grant as an append-only ledger entry', async () => {
+      const before = await creditsOf(userA.cookie);
+
       const grant = await call(`/api/owner/users/${userA.id}/credits`, {
         method: 'POST',
         cookie: owner.cookie,
@@ -278,17 +312,21 @@ describe('authentication, roles and authorization', () => {
       });
       assert.equal(grant.status, 201, `grant failed: ${JSON.stringify(grant.body)}`);
 
-      const credits = await call('/api/credits', { cookie: userA.cookie });
-      assert.equal(Number(credits.body.credits.balance), 50);
+      const after = await creditsOf(userA.cookie);
+      assert.equal(after.balance, before.balance + 50, 'the grant must add exactly its amount');
 
-      const ledger = listOf((await call('/api/credits/ledger', { cookie: userA.cookie })).body, 'entries');
+      const ledger = await ledgerOf(userA.cookie);
       assert.ok(
-        ledger.some((entry) => entry.kind === 'grant' && Number(entry.delta) === 50),
+        ledger.some((entry) => Number(entry.delta) === 50 && entry.kind === 'grant'),
         'the grant must appear in the ledger',
       );
+      const sum = ledger.reduce((total, entry) => total + Number(entry.delta), 0);
+      assert.equal(after.balance, sum, 'balance must still equal the ledger sum after a grant');
     });
 
     it('does not double-credit a repeated idempotency key', async () => {
+      const before = await creditsOf(userA.cookie);
+
       const repeated = await call(`/api/owner/users/${userA.id}/credits`, {
         method: 'POST',
         cookie: owner.cookie,
@@ -296,13 +334,16 @@ describe('authentication, roles and authorization', () => {
       });
       assert.ok(repeated.status === 201 || repeated.status === 200, `unexpected ${repeated.status}`);
 
-      const credits = await call('/api/credits', { cookie: userA.cookie });
-      assert.equal(Number(credits.body.credits.balance), 50, 'balance must stay at 50 after a duplicate grant');
+      const after = await creditsOf(userA.cookie);
+      assert.equal(after.balance, before.balance, 'a repeated idempotency key must not credit twice');
     });
 
     it('keeps one user’s ledger invisible to another user', async () => {
-      const other = listOf((await call('/api/credits/ledger', { cookie: userB.cookie })).body, 'entries');
-      assert.deepEqual(other, [], 'user B must not see user A ledger entries');
+      const aEntries = await ledgerOf(userA.cookie);
+      const bEntries = await ledgerOf(userB.cookie);
+      const aIds = new Set(aEntries.map((entry) => String(entry.id)));
+      const overlap = bEntries.filter((entry) => aIds.has(String(entry.id)));
+      assert.deepEqual(overlap, [], 'user B must not see any of user A ledger entries');
     });
   });
 
@@ -321,6 +362,7 @@ describe('authentication, roles and authorization', () => {
       const model = seeded.rows[0];
       assert.ok(model, 'a video model must be seeded in model_registry');
 
+      const before = await creditsOf(userA.cookie);
       const job = await call('/api/jobs', {
         method: 'POST',
         cookie: userA.cookie,
@@ -340,13 +382,9 @@ describe('authentication, roles and authorization', () => {
         `unexpected error code: ${errorCode(job.body)}`,
       );
 
-      const credits = await call('/api/credits', { cookie: userA.cookie });
-      assert.equal(
-        Number(credits.body.credits.balance),
-        50,
-        'a refused job must not consume credits',
-      );
-      assert.equal(Number(credits.body.credits.held), 0, 'a refused job must not hold credits');
+      const after = await creditsOf(userA.cookie);
+      assert.equal(after.balance, before.balance, 'a refused job must not consume credits');
+      assert.equal(after.held, before.held, 'a refused job must not hold credits');
     });
 
     it('reports an unknown model instead of silently substituting one', async () => {

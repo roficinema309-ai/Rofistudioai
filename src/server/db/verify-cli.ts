@@ -32,6 +32,7 @@ interface TableFacts {
   total: number;
   enabled: number;
   forced: number;
+  unforced: string[];
 }
 
 async function main(): Promise<void> {
@@ -85,7 +86,15 @@ async function main(): Promise<void> {
       await client.query<TableFacts>(
         `select count(*)::int as total,
                 count(*) filter (where c.relrowsecurity)::int as enabled,
-                count(*) filter (where c.relforcerowsecurity)::int as forced
+                count(*) filter (where c.relforcerowsecurity)::int as forced,
+                coalesce(
+                  array_agg(c.relname) filter (
+                    where c.relrowsecurity
+                      and not c.relforcerowsecurity
+                      and c.relname <> 'schema_migrations'
+                  ),
+                  '{}'
+                ) as unforced
            from pg_class c
            join pg_namespace n on n.oid = c.relnamespace
           where n.nspname = 'public' and c.relkind = 'r'`,
@@ -128,9 +137,14 @@ async function main(): Promise<void> {
     if (tables.enabled < tables.total) {
       problems.push(`${tables.total - tables.enabled} public table(s) have RLS disabled.`);
     }
-    if (tables.forced < tables.enabled) {
+    if (tables.unforced.length) {
       problems.push(
-        `${tables.enabled - tables.forced} RLS-enabled table(s) are not FORCEd, so the owner bypasses them.`,
+        `RLS is enabled but not FORCEd on ${tables.unforced.join(', ')}, so the owning role bypasses those policies.`,
+      );
+    }
+    if (tables.forced < tables.enabled) {
+      notes.push(
+        'schema_migrations is RLS-enabled but not FORCEd: the migration runner must write it as the owning role.',
       );
     }
 

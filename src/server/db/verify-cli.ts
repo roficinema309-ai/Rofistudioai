@@ -54,8 +54,7 @@ async function main(): Promise<void> {
           where r.rolname = current_user`,
       )
     ).rows[0];
-
-    const appRole = (
+    if (!who) throw new Error('could not read the current database role');
       await client.query<AppRoleFacts>(
         `select rolsuper, rolbypassrls from pg_roles where rolname = 'rofi_app'`,
       )
@@ -91,12 +90,13 @@ async function main(): Promise<void> {
           where n.nspname = 'public' and c.relkind = 'r'`,
       )
     ).rows[0];
+    if (!tables) throw new Error('could not read table security flags');
 
     const policies = (
       await client.query<{ count: number }>(
         `select count(*)::int as count from pg_policies where schemaname = 'public'`,
       )
-    ).rows[0].count;
+    ).rows[0]?.count ?? 0;
 
     const migrations = await client
       .query<{ id: string }>(`select id from schema_migrations order by id`)

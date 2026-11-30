@@ -398,3 +398,66 @@ describe('authentication, roles and authorization', () => {
     });
   });
 });
+
+describe('editing timelines', () => {
+  let cookieA = '';
+  let cookieB = '';
+  let timelineId = '';
+
+  it('assembles clips and recomputes the timeline duration from them', async () => {
+    const a = await register(`edit.a.${RUN}@rofi.test`);
+    const b = await register(`edit.b.${RUN}@rofi.test`);
+    cookieA = a.cookie;
+    cookieB = b.cookie;
+
+    const project = await call('/api/projects', {
+      method: 'POST',
+      cookie: cookieA,
+      body: { title: 'Timeline Test Film', kind: 'film' },
+    });
+    assert.equal(project.status, 201, JSON.stringify(project.body));
+    const projectId = String(project.body.project.id);
+
+    const created = await call(`/api/projects/${projectId}/timelines`, {
+      method: 'POST',
+      cookie: cookieA,
+      body: { title: 'Cut 1', fps: 24 },
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    timelineId = String(created.body.timeline.id);
+    assert.equal(Number(created.body.timeline.duration_seconds), 0);
+
+    const first = await call(`/api/timelines/${timelineId}/clips`, {
+      method: 'POST',
+      cookie: cookieA,
+      body: { track: 'video', positionSeconds: 0, durationSeconds: 8 },
+    });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal(Number(first.body.timeline.duration_seconds), 8);
+
+    const second = await call(`/api/timelines/${timelineId}/clips`, {
+      method: 'POST',
+      cookie: cookieA,
+      body: { track: 'video', positionSeconds: 8, durationSeconds: 7 },
+    });
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    assert.equal(Number(second.body.timeline.duration_seconds), 15);
+
+    const detail = await call(`/api/timelines/${timelineId}`, { cookie: cookieA });
+    assert.equal(detail.status, 200, JSON.stringify(detail.body));
+    assert.equal(detail.body.clips.length, 2);
+  });
+
+  it('keeps another user timeline invisible and unwritable', async () => {
+    const read = await call(`/api/timelines/${timelineId}`, { cookie: cookieB });
+    assert.equal(read.status, 404, `expected 404 for a foreign timeline, got ${read.status}`);
+
+    const write = await call(`/api/timelines/${timelineId}/clips`, {
+      method: 'POST',
+      cookie: cookieB,
+      body: { track: 'video', durationSeconds: 5 },
+    });
+    assert.equal(write.status, 404);
+    assert.equal(errorCode(write.body), 'TIMELINE_NOT_FOUND');
+  });
+});

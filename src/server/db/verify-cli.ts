@@ -115,6 +115,29 @@ async function main(): Promise<void> {
       )
     ).rows[0]?.count ?? 0;
 
+    // A policy whose expression is literally `true` exposes every row to every
+    // caller. That is intended for public catalog data (plans, provider
+    // metadata) but is a data leak on user-owned tables - it is exactly the
+    // shape of the legacy `generations` policy that allowed reading other
+    // accounts' records.
+    const permissiveAllowed = [
+      'plans',
+      'provider_config',
+      'model_registry',
+      'system_settings',
+      'schema_migrations',
+    ];
+    const permissive = (
+      await client.query<{ tablename: string; policyname: string }>(
+        `select tablename, policyname
+           from pg_policies
+          where schemaname = 'public'
+            and (coalesce(qual, '') = 'true' or coalesce(with_check, '') = 'true')
+          order by tablename, policyname`,
+      )
+    ).rows;
+    const leaking = permissive.filter((row) => !permissiveAllowed.includes(row.tablename));
+
     const migrations = await client
       .query<{ id: string }>(`select id from schema_migrations order by id`)
       .then((result) => result.rows.map((row) => row.id))
@@ -144,8 +167,7 @@ async function main(): Promise<void> {
     if (tables.enabled < tables.total) {
       problems.push(`${tables.total - tables.enabled} public table(s) have RLS disabled.`);
     }
-    if (unforced.length) {
-      problems.push(
+    if (unforced.length) {      problems.push(
         `RLS is enabled but not FORCEd on ${unforced.join(', ')}, so the owning role bypasses those policies.`,
       );
     }

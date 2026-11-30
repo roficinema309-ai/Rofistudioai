@@ -1,0 +1,23 @@
+/**
+ * Tolerant field accessor.
+ *
+ * Some list endpoints return raw SQL rows (snake_case) while others return
+ * mapped views (camelCase). The UI reads through this helper so it binds to
+ * whichever the server currently returns instead of breaking on one shape.
+ */
+export function pick<T = unknown>(row: Record<string, unknown> | null | undefined, key: string): T | undefined {
+  if (!row) return undefined;
+  if (row[key] !== undefined && row[key] !== null) return row[key] as T;
+  const snake = key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+  const value = row[snake];
+  return value === null ? undefined : (value as T);
+}
+
+export function pickAll<T = unknown>(rows: unknown, key: string): T[] {
+  return Array.isArray(rows) ? (rows as T[]) : [];
+}
+
+export function num(value: unknown, fallback = 0): number {
+  const parsed = typeof value === 'string' ? Number(value) : value;
+  return typeof parsed === 'number' && Number.isFinite(parsed) ? parsed : fallback;
+}

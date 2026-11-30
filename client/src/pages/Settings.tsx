@@ -94,7 +94,7 @@ export function SettingsPage() {
       <TopBar title={t('nav.settings')} />
       <div className="content">
         {error && <Alert kind="error">{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
+        {notice && <Alert kind="ok">{notice}</Alert>}
 
         <div className="grid grid-2">
           <Card title={t('settings.profile')} subtitle={user?.email}>

@@ -3,7 +3,7 @@
  * AES-256-GCM with a key derived from SESSION_SECRET, so database contents alone
  * are not enough to recover provider API keys.
  */
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import { config } from '../config.js';
 import { unavailable } from '../http/errors.js';
 
@@ -38,8 +38,7 @@ export function decryptSecret(stored: string): string | null {
   }
 }
 
-/** Never render a secret: show only whether one exists and a short fingerprint. */
+/** Never render a secret: show only a short fingerprint for change detection. */
 export function secretFingerprint(plaintext: string): string {
-  const { createHash } = require('node:crypto') as typeof import('node:crypto');
   return createHash('sha256').update(plaintext).digest('hex').slice(0, 8);
 }

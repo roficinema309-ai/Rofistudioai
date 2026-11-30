@@ -8,7 +8,7 @@
  * asset.
  */
 import { config } from './config.js';
-import { processQueuedJobs } from './jobs/service.js';
+import { processQueuedJobs, pollProviderJobs } from './jobs/service.js';
 import { cleanupExpiredSessions } from './auth/session.js';
 import { cleanupRateLimits } from './lib/ratelimit.js';
 import { logger } from './lib/logger.js';
@@ -22,6 +22,7 @@ async function tick(): Promise<void> {
   running = true;
   try {
     await processQueuedJobs(2);
+    await pollProviderJobs(5);
     ticks += 1;
     // Housekeeping roughly every minute (30 ticks at the default 2s interval).
     if (ticks % 30 === 0) {

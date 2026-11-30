@@ -250,7 +250,15 @@ export async function processQueuedJobs(limit = 2): Promise<{ claimed: number; f
       const dispatched = await dispatchJob(job, target);
       if (dispatched === 'failed') failed += 1;
     } catch (error) {
-      const code = error instanceof AppError ? error.code : 'PROVIDER_ERROR';
+      const providerError = error as { validation?: boolean; providerFailure?: boolean };
+      const code =
+        error instanceof AppError
+          ? error.code
+          : providerError.validation
+            ? 'REQUEST_INVALID'
+            : providerError.providerFailure
+              ? 'PROVIDER_GENERATION_FAILED'
+              : 'PROVIDER_ERROR';
       const message = error instanceof Error ? error.message : 'Generation failed.';
       logger.warn('job.failed', { jobId: job.id, code, message });
       await withSystem((client) => failJob(client, job, code, message));
@@ -273,4 +281,159 @@ export async function completeJob(
     [jobId, JSON.stringify(output), actualCredits],
   );
   await settleJob(db, { jobId, actual: actualCredits, key: `job:${jobId}:settle` });
+}
+
+type DispatchOutcome = 'pending' | 'failed';
+
+/** Read the adapter request from the stored job input without inventing values. */
+function videoRequestFromJob(job: JobRow, model: ModelView): VideoGenerationRequest {
+  const input = (job.input ?? {}) as Record<string, unknown>;
+  const str = (key: string): string | undefined => {
+    const value = input[key];
+    return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+  };
+  const urls = (key: string): string[] | undefined => {
+    const value = input[key];
+    return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : undefined;
+  };
+  const duration = Number(input.durationSeconds ?? model.minDurationSeconds ?? 5);
+  return {
+    modelId: model.modelId,
+    prompt: String(input.prompt ?? ''),
+    durationSeconds: Number.isFinite(duration) && duration > 0 ? duration : 5,
+    aspectRatio: str('aspectRatio') ?? model.aspectRatios[0] ?? '16:9',
+    resolution: str('resolution'),
+    firstFrameUrl: str('firstFrameUrl'),
+    lastFrameUrl: str('lastFrameUrl'),
+    referenceImageUrls: urls('referenceImageUrls'),
+    referenceVideoUrls: urls('referenceVideoUrls'),
+    referenceAudioUrls: urls('referenceAudioUrls'),
+    generateAudio: input.generateAudio === true,
+    draft: input.draft === true,
+    seed: str('seed'),
+  };
+}
+
+/**
+ * Hand one claimed job to a real provider call. Returns 'pending' when the
+ * provider accepted an asynchronous task that pollProviderJobs() will finish,
+ * or 'failed' when the job was already failed and refunded.
+ */
+async function dispatchJob(job: JobRow, target: GenerationTarget): Promise<DispatchOutcome> {
+  const adapter = adapterFor(target.provider.key);
+  if (job.kind === 'video' && adapter instanceof SeedanceVideoAdapter) {
+    const task = await adapter.createTask(modelCapabilities(target.model), videoRequestFromJob(job, target.model));
+    if (!task.taskId) {
+      await withSystem((client) =>
+        failJob(client, job, 'PROVIDER_NO_TASK_ID', 'The provider accepted the request but returned no task id.'),
+      );
+      return 'failed';
+    }
+    const output = {
+      provider: 'seedance',
+      providerTaskId: task.taskId,
+      phase: 'submitted',
+      submittedAt: new Date().toISOString(),
+      model: target.model.modelId,
+    };
+    await withSystem((client) =>
+      client.query(`update generation_jobs set output = $2 where id = $1 and status = 'running'`, [
+        job.id,
+        JSON.stringify(output),
+      ]),
+    );
+    logger.info('job.submitted', { jobId: job.id, providerTaskId: task.taskId });
+    return 'pending';
+  }
+  await withSystem((client) =>
+    failJob(
+      client,
+      job,
+      'PROVIDER_CALL_NOT_IMPLEMENTED',
+      'The provider adapter for this capability does not implement a generation call in this build.',
+    ),
+  );
+  return 'failed';
+}
+
+const PROVIDER_TIMEOUT_MINUTES = 45;
+
+/**
+ * Poll jobs already submitted to an asynchronous provider. Success settles the
+ * reservation, failure refunds it, and a stuck task is failed with an explicit
+ * timeout instead of holding credits forever.
+ */
+export async function pollProviderJobs(
+  limit = 10,
+): Promise<{ polled: number; completed: number; failed: number }> {
+  const running = await withSystem(async (client) => {
+    const result = await client.query<JobRow>(
+      `select ${JOB_COLUMNS} from generation_jobs
+        where status = 'running' and provider_key = 'seedance' and output ? 'providerTaskId'
+        order by started_at asc nulls last
+        limit $1`,
+      [limit],
+    );
+    return result.rows;
+  });
+
+  let completed = 0;
+  let failed = 0;
+  const adapter = adapterFor('seedance');
+
+  for (const job of running) {
+    const taskId = String((job.output as Record<string, unknown> | null)?.providerTaskId ?? '');
+    if (!taskId) continue;
+    const ageMinutes = job.started_at ? (Date.now() - new Date(job.started_at).getTime()) / 60000 : 0;
+    if (ageMinutes > PROVIDER_TIMEOUT_MINUTES) {
+      await withSystem((client) =>
+        failJob(
+          client,
+          job,
+          'PROVIDER_TIMEOUT',
+          `The provider did not finish within ${PROVIDER_TIMEOUT_MINUTES} minutes.`,
+        ),
+      );
+      failed += 1;
+      continue;
+    }
+    if (!(adapter instanceof SeedanceVideoAdapter)) continue;
+    try {
+      const state = await adapter.getTask(taskId);
+      if (state.status === 'succeeded') {
+        if (!state.videoUrl) {
+          await withSystem((client) =>
+            failJob(client, job, 'PROVIDER_EMPTY_OUTPUT', 'The provider reported success without a video URL.'),
+          );
+          failed += 1;
+          continue;
+        }
+        await withSystem((client) =>
+          completeJob(client, job.id, job.reserved_credits, {
+            ...(job.output ?? {}),
+            phase: 'completed',
+            videoUrl: state.videoUrl,
+            completedAt: new Date().toISOString(),
+          }),
+        );
+        completed += 1;
+      } else if (state.status === 'failed') {
+        await withSystem((client) =>
+          failJob(
+            client,
+            job,
+            state.errorCode ?? 'PROVIDER_GENERATION_FAILED',
+            state.errorMessage ?? 'The provider failed this task.',
+          ),
+        );
+        failed += 1;
+      }
+    } catch (error) {
+      logger.warn('job.poll_failed', {
+        jobId: job.id,
+        message: error instanceof Error ? error.message : 'unknown',
+      });
+    }
+  }
+  return { polled: running.length, completed, failed };
 }

@@ -6,7 +6,7 @@
 import { withSystem } from '../db/pool.js';
 import { AppError } from '../http/errors.js';
 import { adapterFor } from './adapters.js';
-import { statusOf, type Capability, type ProviderStatus } from './types.js';
+import { statusOf, type Capability, type ModelCapabilities, type ModelStatus, type ProviderStatus } from './types.js';
 
 export interface ProviderView {
   key: string;
@@ -23,18 +23,37 @@ export interface ProviderView {
 }
 
 export interface ModelView {
+  id: string;
   providerKey: string;
   modelId: string;
   displayName: string;
+  version: string | null;
   capability: Capability;
+  descriptionAr: string | null;
+  descriptionEn: string | null;
+  docsUrl: string | null;
   creditCost: number;
   enabled: boolean;
   minDurationSeconds: number | null;
   maxDurationSeconds: number | null;
   supportedDurations: number[];
+  resolutions: string[];
+  aspectRatios: string[];
+  frameRate: number | null;
+  outputFormats: string[];
   supportsReferenceImages: boolean;
   supportsImageToVideo: boolean;
-  status: ProviderStatus;
+  supportsFirstLastFrame: boolean;
+  supportsReferenceVideo: boolean;
+  supportsReferenceAudio: boolean;
+  supportsGenerateAudio: boolean;
+  supportsEditVideo: boolean;
+  supportsExtendVideo: boolean;
+  supportsDraftMode: boolean;
+  /** true only after a real provider call proved this exact version works. */
+  integrationVerified: boolean;
+  verifiedAt: string | null;
+  status: ModelStatus;
   available: boolean;
 }
 
@@ -49,17 +68,40 @@ interface ProviderRow {
 }
 
 interface ModelRow {
+  id: string;
   provider_key: string;
   model_id: string;
   display_name: string;
+  version: string | null;
   capability: string;
+  description_ar: string | null;
+  description_en: string | null;
+  docs_url: string | null;
   min_duration_seconds: number | null;
   max_duration_seconds: number | null;
   supported_durations: number[] | null;
   supports_reference_images: boolean;
   supports_image_to_video: boolean;
+  supports_first_last_frame: boolean;
+  supports_reference_video: boolean;
+  supports_reference_audio: boolean;
+  supports_generate_audio: boolean;
+  supports_edit_video: boolean;
+  supports_extend_video: boolean;
+  supports_draft_mode: boolean;
   credit_cost: number;
   is_enabled: boolean;
+  integration_verified: boolean;
+  verified_at: string | null;
+  config: Record<string, unknown> | null;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+}
+
+function numberOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 const CATEGORY_CAPABILITIES: Record<string, Capability[]> = {
@@ -113,9 +155,14 @@ export async function listModels(options: { capability?: Capability; onlyAvailab
     listProviders(),
     withSystem(async (client) => {
       const result = await client.query<ModelRow>(
-        `select provider_key, model_id, display_name, capability, min_duration_seconds, max_duration_seconds,
-                supported_durations, supports_reference_images, supports_image_to_video, credit_cost, is_enabled
-           from model_registry order by capability, provider_key, model_id`,
+        `select id, provider_key, model_id, display_name, version, capability,
+                description_ar, description_en, docs_url,
+                min_duration_seconds, max_duration_seconds, supported_durations,
+                supports_reference_images, supports_image_to_video,
+                supports_first_last_frame, supports_reference_video, supports_reference_audio,
+                supports_generate_audio, supports_edit_video, supports_extend_video, supports_draft_mode,
+                credit_cost, is_enabled, integration_verified, verified_at, config
+           from model_registry order by capability, provider_key, sort_order, model_id`,
       );
       return result.rows;
     }),
@@ -124,21 +171,51 @@ export async function listModels(options: { capability?: Capability; onlyAvailab
   const views = models.map((model) => {
     const provider = byKey.get(model.provider_key);
     const capability = model.capability as Capability;
-    const status: ProviderStatus = provider ? provider.status : 'not_configured';
+    const config = (model.config ?? {}) as Record<string, unknown>;
+    // A model is only usable when the provider is genuinely ready AND this exact
+    // version has been proven against the live provider. Enabling it in the
+    // Owner Center is not enough on its own.
+    const status: ModelStatus = !model.is_enabled
+      ? 'disabled'
+      : provider
+        ? provider.status === 'available'
+          ? model.integration_verified
+            ? 'available'
+            : 'unverified'
+          : provider.status
+        : 'not_configured';
     return {
+      id: model.id,
       providerKey: model.provider_key,
       modelId: model.model_id,
       displayName: model.display_name,
+      version: model.version,
       capability,
+      descriptionAr: model.description_ar,
+      descriptionEn: model.description_en,
+      docsUrl: model.docs_url,
       creditCost: model.credit_cost,
       enabled: model.is_enabled,
       minDurationSeconds: model.min_duration_seconds,
       maxDurationSeconds: model.max_duration_seconds,
       supportedDurations: model.supported_durations ?? [],
+      resolutions: stringArray(config.resolutions),
+      aspectRatios: stringArray(config.aspect_ratios),
+      frameRate: numberOrNull(config.frame_rate),
+      outputFormats: stringArray(config.output_formats),
       supportsReferenceImages: model.supports_reference_images,
       supportsImageToVideo: model.supports_image_to_video,
-      status: model.is_enabled ? status : 'disabled',
-      available: model.is_enabled && status === 'available',
+      supportsFirstLastFrame: model.supports_first_last_frame,
+      supportsReferenceVideo: model.supports_reference_video,
+      supportsReferenceAudio: model.supports_reference_audio,
+      supportsGenerateAudio: model.supports_generate_audio,
+      supportsEditVideo: model.supports_edit_video,
+      supportsExtendVideo: model.supports_extend_video,
+      supportsDraftMode: model.supports_draft_mode,
+      integrationVerified: model.integration_verified,
+      verifiedAt: model.verified_at ? new Date(model.verified_at).toISOString() : null,
+      status,
+      available: status === 'available',
     } satisfies ModelView;
   });
   return views.filter((model) => {
@@ -191,5 +268,33 @@ export async function resolveGenerationTarget(input: {
       'This provider is registered but its generation call is not implemented in this build.',
     );
   }
+  if (!model.integrationVerified) {
+    throw new AppError(
+      409,
+      'MODEL_UNVERIFIED',
+      'This model version has not been verified against the provider yet, so it cannot generate. The platform owner must run its verification test first.',
+    );
+  }
   return { provider, model };
+}
+
+/** Map a resolved model to the capability contract used by provider adapters. */
+export function modelCapabilities(model: ModelView): ModelCapabilities {
+  return {
+    modelId: model.modelId,
+    minDurationSeconds: model.minDurationSeconds,
+    maxDurationSeconds: model.maxDurationSeconds,
+    supportedDurations: model.supportedDurations,
+    resolutions: model.resolutions,
+    aspectRatios: model.aspectRatios,
+    supportsImageToVideo: model.supportsImageToVideo,
+    supportsReferenceImages: model.supportsReferenceImages,
+    supportsFirstLastFrame: model.supportsFirstLastFrame,
+    supportsReferenceVideo: model.supportsReferenceVideo,
+    supportsReferenceAudio: model.supportsReferenceAudio,
+    supportsGenerateAudio: model.supportsGenerateAudio,
+    supportsEditVideo: model.supportsEditVideo,
+    supportsExtendVideo: model.supportsExtendVideo,
+    supportsDraftMode: model.supportsDraftMode,
+  };
 }

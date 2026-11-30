@@ -70,11 +70,15 @@ async function parkIncompatibleLegacyTables(client: PoolClient): Promise<string[
     if (!shape) continue;
     if (shape.get(column) === 'uuid') continue;
     const legacy = `legacy_${table}_${epoch}`;
-    const statement = await client.query<{ stmt: string }>(
-      `select format('alter table public.%I rename to %I', $1::text, $2::text) as stmt`,
+    const statement = await client.query<{ rename: string; harden: string }>(
+      `select format('alter table public.%I rename to %I', $1::text, $2::text) as rename,
+              format('alter table public.%I enable row level security', $2::text) as harden`,
       [table, legacy],
     );
-    await client.query(statement.rows[0]!.stmt);
+    await client.query(statement.rows[0]!.rename);
+    // Deny-all RLS: the archived rows stay readable by the owning role only, and
+    // the table can never be exposed through a public API role.
+    await client.query(statement.rows[0]!.harden);
     parked.push(`${table} -> ${legacy}`);
     logger.warn('migration.legacy_table_parked', { table, parkedAs: legacy });
   }

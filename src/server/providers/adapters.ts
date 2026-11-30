@@ -25,7 +25,7 @@ abstract class BaseAdapter implements ProviderAdapter {
   }
 
   protected credential(): string | null {
-    return this.credentialEnvVar ? readProviderSecret(this.credentialEnvVar) : null;
+    return this.credentialEnvVar ? (readProviderSecret(this.credentialEnvVar) ?? null) : null;
   }
 
   isConfigured(): boolean {
@@ -58,7 +58,7 @@ export class GeminiTextAdapter extends BaseAdapter {
   readonly credentialEnvVar = 'GEMINI_API_KEY';
   readonly generationImplemented = true;
 
-  async healthCheck(): Promise<ProviderHealth> {
+  override async healthCheck(): Promise<ProviderHealth> {
     const key = this.credential();
     if (!key) return { ok: false, detail: 'GEMINI_API_KEY is not set.' };
     try {

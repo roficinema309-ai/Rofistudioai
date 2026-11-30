@@ -7,7 +7,7 @@
  *  - Missing optional integrations degrade to an explicit "not configured"
  *    state instead of a fake implementation.
  */
-import { AppError } from '../http/errors.js';
+import { AppError } from './http/errors.js';
 
 function readEnv(name: string): string | undefined {
   const raw = process.env[name];

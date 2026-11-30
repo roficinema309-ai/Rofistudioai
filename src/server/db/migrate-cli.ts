@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** CLI entry point: `npm run migrate` */
-import { closePool, hasDatabaseReady } from './pool.js';
+import { closePool } from './pool.js';
 import { runMigrations, migrationsDir } from './migrate.js';
 import { config, hasDatabase } from '../config.js';
 import { logger } from '../lib/logger.js';
@@ -13,11 +13,8 @@ async function main(): Promise<void> {
   }
   logger.info('migrate.start', { migrationsDir, env: config.env });
   const result = await runMigrations();
-  logger.info('migrate.done', { applied: result.applied, skipped: result.skipped });
-  if (result.applied.length === 0) {
-    logger.info('migrate.up_to_date');
-  }
-  void hasDatabaseReady;
+  logger.info('migrate.done', { applied: result.applied.length, skipped: result.skipped });
+  if (result.applied.length === 0) logger.info('migrate.up_to_date');
 }
 
 main()

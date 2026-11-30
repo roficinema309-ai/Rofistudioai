@@ -167,6 +167,20 @@ async function main(): Promise<void> {
     if (tables.enabled < tables.total) {
       problems.push(`${tables.total - tables.enabled} public table(s) have RLS disabled.`);
     }
+    if (leaking.length) {
+      problems.push(
+        `unrestricted (USING true) policies expose user data: ${leaking
+          .map((row) => `${row.tablename}.${row.policyname}`)
+          .join(', ')}`,
+      );
+    }
+    if (permissive.length && !leaking.length) {
+      notes.push(
+        `unrestricted read policies exist only on catalog tables: ${[
+          ...new Set(permissive.map((row) => row.tablename)),
+        ].join(', ')}.`,
+      );
+    }
     if (unforced.length) {      problems.push(
         `RLS is enabled but not FORCEd on ${unforced.join(', ')}, so the owning role bypasses those policies.`,
       );

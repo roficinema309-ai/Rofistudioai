@@ -198,11 +198,15 @@ assetsRouter.delete(
 export const mediaRouter = Router();
 
 mediaRouter.get(
-  '/media/local/:key(*)',
+  // Express 5 / path-to-regexp v8 require a *named* wildcard; the legacy
+  // ':key(*)' form throws while the router is being built, which would prevent
+  // the whole server from starting. A named wildcard yields the path segments.
+  '/media/local/*key',
   handler(async (req, res) => {
     const adapter = localStorageAdapter();
     if (!adapter) throw new AppError(404, 'NOT_FOUND', 'Local media is not available.');
-    const key = String(req.params.key ?? '');
+    const rawKey: unknown = req.params.key;
+    const key = (Array.isArray(rawKey) ? rawKey.join('/') : String(rawKey ?? '')).replace(/^\/+/, '');
     const expires = Number(req.query.expires ?? 0);
     const signature = String(req.query.sig ?? '');
     if (!adapter.verifySignature(key, expires, signature)) {

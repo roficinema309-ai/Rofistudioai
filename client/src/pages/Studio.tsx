@@ -15,6 +15,7 @@ interface ModelRow {
   model_id?: string;
   capability: string;
   displayName?: string;
+  version?: string | null;
   creditCost?: number;
   credit_cost?: number;
   status: string;
@@ -22,6 +23,36 @@ interface ModelRow {
   supported_durations?: number[];
   maxDurationSeconds?: number;
   max_duration_seconds?: number;
+  minDurationSeconds?: number;
+  resolutions?: string[];
+  aspectRatios?: string[];
+  integrationVerified?: boolean;
+  available?: boolean;
+  supportsImageToVideo?: boolean;
+  supportsReferenceImages?: boolean;
+  supportsFirstLastFrame?: boolean;
+  supportsReferenceVideo?: boolean;
+  supportsReferenceAudio?: boolean;
+  supportsGenerateAudio?: boolean;
+  supportsDraftMode?: boolean;
+  supportsEditVideo?: boolean;
+  supportsExtendVideo?: boolean;
+}
+
+/** Human-readable capability tags for the selected model version. */
+function modelCapabilityTags(model: ModelRow | undefined): string[] {
+  if (!model) return [];
+  const tags: string[] = ['T2V'];
+  if (pick(model, 'supportsImageToVideo')) tags.push('I2V');
+  if (pick(model, 'supportsFirstLastFrame')) tags.push('First/Last');
+  if (pick(model, 'supportsReferenceImages')) tags.push('Ref-IMG');
+  if (pick(model, 'supportsReferenceVideo')) tags.push('Ref-VID');
+  if (pick(model, 'supportsReferenceAudio')) tags.push('Ref-AUD');
+  if (pick(model, 'supportsGenerateAudio')) tags.push('Audio');
+  if (pick(model, 'supportsDraftMode')) tags.push('Draft');
+  if (pick(model, 'supportsEditVideo')) tags.push('Edit');
+  if (pick(model, 'supportsExtendVideo')) tags.push('Extend');
+  return tags;
 }
 
 interface VideoPlan {
@@ -184,12 +215,40 @@ export function StudioPage() {
               </Field>
 
               {selectedModel && (
-                <div className="row">
-                  <Badge status={selectedModel.status} label={t(`status.${selectedModel.status}`)} />
-                  <span className="badge">
-                    {t('studio.cost')}: {pick<number>(selectedModel as never, 'creditCost') ?? 0}
-                  </span>
-                  <span className="badge mono">{String(pick(selectedModel, 'providerKey'))}</span>
+                <div className="stack">
+                  <div className="row">
+                    <Badge status={selectedModel.status} label={t(`status.${selectedModel.status}`)} />
+                    <span className="badge">
+                      {t('studio.cost')}: {pick<number>(selectedModel as never, 'creditCost') ?? 0}
+                    </span>
+                    <span className="badge mono">{String(pick(selectedModel, 'providerKey'))}</span>
+                    {pick<string>(selectedModel as never, 'version') && (
+                      <span className="badge">
+                        {t('owner.version')} {String(pick(selectedModel, 'version'))}
+                      </span>
+                    )}
+                  </div>
+                  <div className="row">
+                    <span className="dim small">{t('studio.capabilities')}:</span>
+                    {modelCapabilityTags(selectedModel).map((tag) => (
+                      <span key={tag} className="badge mono small">
+                        {tag}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="row">
+                    <span className="dim small">{t('studio.resolutions')}:</span>
+                    <span className="small mono">
+                      {(pick<string[]>(selectedModel as never, 'resolutions') ?? []).join(' · ') || t('common.none')}
+                    </span>
+                    <span className="dim small">{t('projects.aspectRatio')}:</span>
+                    <span className="small mono">
+                      {(pick<string[]>(selectedModel as never, 'aspectRatios') ?? []).join(' · ') || t('common.none')}
+                    </span>
+                  </div>
+                  {selectedModel.status !== 'available' && (
+                    <div className="note">{t('studio.unverifiedHint')}</div>
+                  )}
                 </div>
               )}
 
@@ -207,7 +266,10 @@ export function StudioPage() {
                     </Field>
                     <Field label={t('projects.aspectRatio')}>
                       <select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}>
-                        {['16:9', '9:16', '1:1', '4:5', '21:9'].map((aspect) => (
+                        {(selectedModel && (pick<string[]>(selectedModel as never, 'aspectRatios') ?? []).length > 0
+                          ? (pick<string[]>(selectedModel as never, 'aspectRatios') ?? [])
+                          : ['16:9', '9:16', '1:1', '4:5', '21:9']
+                        ).map((aspect) => (
                           <option key={aspect} value={aspect}>
                             {aspect}
                           </option>
@@ -236,7 +298,11 @@ export function StudioPage() {
                 />
               </Field>
 
-              <button type="submit" className="btn btn-primary" disabled={busy || !modelId || prompt.trim().length < 3}>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={busy || !modelId || selectedModel?.status !== 'available' || prompt.trim().length < 3}
+              >
                 {t('studio.submit')}
               </button>
             </form>

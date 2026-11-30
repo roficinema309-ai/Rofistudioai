@@ -20,6 +20,7 @@ import { creditsRouter } from './routes/credits.js';
 import { jobsRouter } from './routes/jobs.js';
 import { providersRouter } from './routes/providers.js';
 import { ownerRouter } from './routes/owner.js';
+import { timelinesRouter } from './routes/timelines.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +57,7 @@ export function createApp(): express.Express {
   app.use('/api', jobsRouter);
   app.use('/api', providersRouter);
   app.use('/api', ownerRouter);
+  app.use('/api', timelinesRouter);
 
   const hasClient = fs.existsSync(path.join(publicDir, 'index.html'));
   if (hasClient) {

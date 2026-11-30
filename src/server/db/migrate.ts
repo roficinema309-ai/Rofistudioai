@@ -16,6 +16,8 @@ const repoRoot = path.resolve(here, '../../..');
 export const migrationsDir = process.env.MIGRATIONS_DIR ?? path.join(repoRoot, 'db', 'migrations');
 
 const LOCK_KEY = 'rofi_cinema_migrations';
+/** Archived foreign tables are moved here: preserved for the operator, never exposed by the API schema. */
+const LEGACY_SCHEMA = 'legacy_archive';
 
 /**
  * Columns our schema depends on for row level security. A table that exists
@@ -70,17 +72,19 @@ async function parkIncompatibleLegacyTables(client: PoolClient): Promise<string[
     if (!shape) continue;
     if (shape.get(column) === 'uuid') continue;
     const legacy = `legacy_${table}_${epoch}`;
-    const statement = await client.query<{ rename: string; harden: string }>(
-      `select format('alter table public.%I rename to %I', $1::text, $2::text) as rename,
-              format('alter table public.%I enable row level security', $2::text) as harden`,
-      [table, legacy],
+    const statement = await client.query<{ move: string; rename: string; harden: string }>(
+      `select format('alter table public.%I set schema %I', $1::text, $3::text) as move,
+              format('alter table %I.%I rename to %I', $3::text, $1::text, $2::text) as rename,
+              format('alter table %I.%I enable row level security', $3::text, $2::text) as harden`,
+      [table, legacy, LEGACY_SCHEMA],
     );
+    await client.query(`create schema if not exists ${LEGACY_SCHEMA}`);
+    await client.query(statement.rows[0]!.move);
     await client.query(statement.rows[0]!.rename);
-    // Deny-all RLS: the archived rows stay readable by the owning role only, and
-    // the table can never be exposed through a public API role.
+    // Defence in depth: deny-all RLS on the archive, which lives outside `public`.
     await client.query(statement.rows[0]!.harden);
-    parked.push(`${table} -> ${legacy}`);
-    logger.warn('migration.legacy_table_parked', { table, parkedAs: legacy });
+    parked.push(`${table} -> ${LEGACY_SCHEMA}.${legacy}`);
+    logger.warn('migration.legacy_table_parked', { table, parkedAs: `${LEGACY_SCHEMA}.${legacy}` });
   }
   return parked;
 }

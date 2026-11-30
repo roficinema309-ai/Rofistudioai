@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ROFI CINEMA AI - AI film, ads and media production platform (foundation)",
+  "description": "ROFI CINEMA AI - AI film, ads and media production platform",
   "engines": {
     "node": ">=20.19.0"
   },
@@ -11,28 +11,28 @@
     "dev:server": "tsx watch src/server/index.ts",
     "dev:client": "vite",
     "migrate": "tsx src/server/db/migrate-cli.ts",
-    "build": "npm run build:client && npm run build:server",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm run build:client && npm run build:server",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json",
     "start": "node dist/server/index.js",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test src/server/tests/*.test.ts"
   },
   "dependencies": {
     "express": "^5.3.0",
     "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.11",
+    "@types/node": "^22.15.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-router-dom": "^7.18.7",
     "tsx": "^4.23.15",
     "typescript": "^5.7.2",
     "vite": "^8.4.0"

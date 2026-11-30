@@ -18,6 +18,8 @@ import { AppError } from '../http/errors.js';
 import { recordAudit } from '../lib/audit.js';
 import { SETTING_KEYS, listSettings, setSetting, videoPolicy } from '../lib/settings.js';
 import { listModels, listProviders } from '../providers/registry.js';
+import { SeedanceVideoAdapter, adapterFor } from '../providers/adapters.js';
+import type { ModelCapabilities } from '../providers/types.js';
 
 export const ownerRouter = Router();
 ownerRouter.use(authenticate(true), requireOwner());

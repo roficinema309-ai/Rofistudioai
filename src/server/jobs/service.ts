@@ -12,8 +12,9 @@ import { withSystem, withUser, type Queryable } from '../db/pool.js';
 import { AppError } from '../http/errors.js';
 import { logger } from '../lib/logger.js';
 import { refundJob, reserveForJob, settleJob } from '../lib/credits.js';
-import { resolveGenerationTarget } from '../providers/registry.js';
-import type { Capability } from '../providers/types.js';
+import { resolveGenerationTarget, modelCapabilities, type GenerationTarget, type ModelView } from '../providers/registry.js';
+import { SeedanceVideoAdapter, adapterFor } from '../providers/adapters.js';
+import type { Capability, VideoGenerationRequest } from '../providers/types.js';
 
 export type JobKind = 'text' | 'image' | 'video' | 'audio' | 'render';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled';
@@ -246,15 +247,8 @@ export async function processQueuedJobs(limit = 2): Promise<{ claimed: number; f
         provider: target.provider.key,
         model: target.model.modelId,
       });
-      await withSystem((client) =>
-        failJob(
-          client,
-          job,
-          'PROVIDER_CALL_NOT_IMPLEMENTED',
-          'The provider adapter for this capability does not implement a generation call in this build.',
-        ),
-      );
-      failed += 1;
+      const dispatched = await dispatchJob(job, target);
+      if (dispatched === 'failed') failed += 1;
     } catch (error) {
       const code = error instanceof AppError ? error.code : 'PROVIDER_ERROR';
       const message = error instanceof Error ? error.message : 'Generation failed.';

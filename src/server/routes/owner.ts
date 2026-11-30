@@ -295,6 +295,102 @@ ownerRouter.get(
   }),
 );
 
+interface ModelVerifyRow {
+  id: string;
+  provider_key: string;
+  model_id: string;
+  min_duration_seconds: number | null;
+  max_duration_seconds: number | null;
+  supported_durations: number[] | null;
+  supports_image_to_video: boolean;
+  supports_reference_images: boolean;
+  supports_first_last_frame: boolean;
+  supports_reference_video: boolean;
+  supports_reference_audio: boolean;
+  supports_generate_audio: boolean;
+  supports_edit_video: boolean;
+  supports_extend_video: boolean;
+  supports_draft_mode: boolean;
+  config: Record<string, unknown> | null;
+}
+
+/**
+ * Prove one model version against the live provider before it is offered for
+ * generation. This performs a real (small) provider call, so it is owner-only
+ * and only marks the model verified when the provider actually accepted it.
+ */
+ownerRouter.post(
+  '/owner/models/:id/verify',
+  handler(async (req, res) => {
+    const id = parse(uuid, req.params.id, 'model id');
+    const row = await withSystem(async (client) => {
+      const result = await client.query<ModelVerifyRow>(
+        `select id, provider_key, model_id, min_duration_seconds, max_duration_seconds, supported_durations,
+                supports_image_to_video, supports_reference_images, supports_first_last_frame,
+                supports_reference_video, supports_reference_audio, supports_generate_audio,
+                supports_edit_video, supports_extend_video, supports_draft_mode, config
+           from model_registry where id = $1`,
+        [id],
+      );
+      return result.rows[0] ?? null;
+    });
+    if (!row) throw new AppError(404, 'MODEL_NOT_FOUND', 'That model is not registered.');
+    const adapter = adapterFor(row.provider_key);
+    if (!adapter) {
+      throw new AppError(409, 'PROVIDER_NOT_REGISTERED', 'The provider for this model is not registered in this build.');
+    }
+    if (!(adapter instanceof SeedanceVideoAdapter)) {
+      throw new AppError(409, 'VERIFICATION_UNSUPPORTED', 'This provider exposes no verification call in this build.');
+    }
+    const config = (row.config ?? {}) as Record<string, unknown>;
+    const asStrings = (value: unknown): string[] =>
+      Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+    const capabilities: ModelCapabilities = {
+      modelId: row.model_id,
+      minDurationSeconds: row.min_duration_seconds,
+      maxDurationSeconds: row.max_duration_seconds,
+      supportedDurations: row.supported_durations ?? [],
+      resolutions: asStrings(config.resolutions),
+      aspectRatios: asStrings(config.aspect_ratios),
+      supportsImageToVideo: row.supports_image_to_video,
+      supportsReferenceImages: row.supports_reference_images,
+      supportsFirstLastFrame: row.supports_first_last_frame,
+      supportsReferenceVideo: row.supports_reference_video,
+      supportsReferenceAudio: row.supports_reference_audio,
+      supportsGenerateAudio: row.supports_generate_audio,
+      supportsEditVideo: row.supports_edit_video,
+      supportsExtendVideo: row.supports_extend_video,
+      supportsDraftMode: row.supports_draft_mode,
+    };
+    const outcome = await adapter.verifyModel(capabilities);
+    if (outcome.ok) {
+      await withSystem((client) =>
+        client.query(
+          `update model_registry
+              set integration_verified = true, verified_at = now(),
+                  config = coalesce(config, '{}'::jsonb) || $2::jsonb, updated_at = now()
+            where id = $1`,
+          [
+            id,
+            JSON.stringify({
+              verification: {
+                taskId: outcome.taskId ?? null,
+                at: new Date().toISOString(),
+                detail: outcome.detail,
+              },
+            }),
+          ],
+        ),
+      );
+    }
+    await auditAction(req, 'owner.model.verify', 'model_registry', id, {
+      ok: outcome.ok,
+      taskId: outcome.taskId ?? null,
+    });
+    res.status(outcome.ok ? 200 : 502).json({ ok: outcome.ok, detail: outcome.detail, taskId: outcome.taskId ?? null });
+  }),
+);
+
 ownerRouter.patch(
   '/owner/models/:id',
   handler(async (req, res) => {

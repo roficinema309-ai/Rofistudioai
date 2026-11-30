@@ -211,15 +211,19 @@ $$;
 -- usage summary for dashboards
 -- ---------------------------------------------------------------------------
 create or replace function credit_summary(p_user_id uuid)
-returns table (balance integer, reserved integer, spent_30d integer, granted_30d integer)
+returns table (balance integer, held integer, spent_30d integer, granted_30d integer)
 language sql stable as $$
   select
-    coalesce(sum(delta), 0)::int as balance,
-    coalesce(sum(case when kind = 'reserve' then -delta else 0 end), 0)::int as reserved,
-    coalesce(sum(case when kind = 'settle' and delta < 0 then -delta else 0 end), 0)::int as spent_30d,
-    coalesce(sum(case when kind in ('grant', 'purchase', 'adjust') and delta > 0 then delta else 0 end), 0)::int as granted_30d
-  from credit_ledger
-  where user_id = p_user_id
-    and created_at > now() - interval '30 days'
-     or user_id = p_user_id;
+    -- all-time balance
+    coalesce((select sum(delta) from credit_ledger where user_id = p_user_id), 0)::int as balance,
+    -- credits currently held by queued/running jobs
+    coalesce((select sum(reserved_credits) from generation_jobs
+               where user_id = p_user_id and status in ('queued', 'running')), 0)::int as held,
+    -- last 30 days
+    coalesce((select -sum(delta) from credit_ledger
+               where user_id = p_user_id and kind = 'settle' and delta < 0
+                 and created_at > now() - interval '30 days'), 0)::int as spent_30d,
+    coalesce((select sum(delta) from credit_ledger
+               where user_id = p_user_id and kind in ('grant', 'purchase', 'adjust') and delta > 0
+                 and created_at > now() - interval '30 days'), 0)::int as granted_30d;
 $$;

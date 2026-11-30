@@ -291,6 +291,7 @@ function ModelsTab() {
   const { t } = useI18n();
   const state = useAsync(() => api<{ models: Row[] }>('/api/owner/models'), []);
   const [draft, setDraft] = useState<Record<string, string>>({});
+  const [verifying, setVerifying] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   const saveCost = async (id: string) => {
@@ -319,6 +320,45 @@ function ModelsTab() {
     }
   };
 
+  /**
+   * Verification performs one real provider call for this exact model version.
+   * Only a successful provider response marks the model available for users.
+   */
+  const verify = async (id: string) => {
+    setVerifying(id);
+    setNotice(null);
+    try {
+      const result = await api<{ ok: boolean; detail: string }>(`/api/owner/models/${id}/verify`, {
+        method: 'POST',
+      });
+      setNotice({ kind: result.ok ? 'ok' : 'error', text: result.detail });
+      void state.reload();
+    } catch (caught) {
+      setNotice({ kind: 'error', text: errorMessage(caught) });
+    } finally {
+      setVerifying(null);
+    }
+  };
+
+  const capabilityTags = (model: Row): string => {
+    const flags: [string, unknown][] = [
+      ['T2V', true],
+      ['I2V', pick(model, 'supportsImageToVideo') ?? pick(model, 'supports_image_to_video')],
+      ['F/L', pick(model, 'supports_first_last_frame')],
+      ['Ref-IMG', pick(model, 'supportsReferenceImages') ?? pick(model, 'supports_reference_images')],
+      ['Ref-VID', pick(model, 'supports_reference_video')],
+      ['Ref-AUD', pick(model, 'supports_reference_audio')],
+      ['AUD', pick(model, 'supports_generate_audio')],
+      ['Draft', pick(model, 'supports_draft_mode')],
+      ['Edit', pick(model, 'supports_edit_video')],
+      ['Extend', pick(model, 'supports_extend_video')],
+    ];
+    return flags
+      .filter(([, value]) => value === true)
+      .map(([tag]) => tag)
+      .join(' · ');
+  };
+
   if (state.loading) return <Loading label={t('common.loading')} />;
   if (state.error) return <ErrorAlert error={state.error} />;
 
@@ -331,9 +371,12 @@ function ModelsTab() {
             <tr>
               <th>{t('owner.provider')}</th>
               <th>{t('owner.model')}</th>
+              <th>{t('owner.version')}</th>
               <th>{t('owner.capability')}</th>
+              <th>{t('owner.capabilities')}</th>
               <th>{t('common.status')}</th>
               <th>{t('owner.creditCost')}</th>
+              <th>{t('owner.verify')}</th>
               <th>{t('owner.enabled')}</th>
             </tr>
           </thead>
@@ -346,7 +389,9 @@ function ModelsTab() {
                 <tr key={id}>
                   <td className="small">{String(pick(model, 'providerKey') ?? pick(model, 'provider_key'))}</td>
                   <td className="mono small">{String(pick(model, 'modelId') ?? pick(model, 'model_id'))}</td>
+                  <td className="small">{String(pick(model, 'version') ?? '—')}</td>
                   <td className="small muted">{String(pick(model, 'capability'))}</td>
+                  <td className="small mono">{capabilityTags(model)}</td>
                   <td>
                     <Badge status={status} label={statusLabel(t, status)} />
                   </td>
@@ -361,6 +406,21 @@ function ModelsTab() {
                       <button className="btn btn-sm" type="button" onClick={() => void saveCost(id)}>
                         {t('common.save')}
                       </button>
+                    </div>
+                  </td>
+                  <td>
+                    <button
+                      className="btn btn-sm"
+                      type="button"
+                      disabled={verifying === id}
+                      onClick={() => void verify(id)}
+                    >
+                      {verifying === id ? t('owner.verifying') : t('owner.verify')}
+                    </button>
+                    <div className="dim small">
+                      {Boolean(pick(model, 'integrationVerified') ?? pick(model, 'integration_verified'))
+                        ? t('owner.verified')
+                        : t('owner.notVerified')}
                     </div>
                   </td>
                   <td>

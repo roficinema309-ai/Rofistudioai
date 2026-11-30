@@ -22,7 +22,20 @@ import { providersRouter } from './routes/providers.js';
 import { ownerRouter } from './routes/owner.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const publicDir = path.resolve(here, '../public');
+
+/**
+ * The built SPA lives in dist/public. Resolve it by probing the layouts we
+ * actually run in - `npm run dev:server` executes src/server/app.ts, while the
+ * container runs the compiled dist/server/app.js - so both serve the same shell
+ * instead of one of them answering every page request with a JSON 404.
+ */
+const publicDir =
+  [
+    path.resolve(process.cwd(), 'dist/public'),
+    path.resolve(here, '../public'),
+    path.resolve(here, '../../dist/public'),
+  ].find((candidate) => fs.existsSync(path.join(candidate, 'index.html'))) ??
+  path.resolve(process.cwd(), 'dist/public');
 
 export function createApp(): express.Express {
   const app = express();

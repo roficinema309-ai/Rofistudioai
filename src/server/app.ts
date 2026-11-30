@@ -56,8 +56,8 @@ export function createApp(): express.Express {
   app.use('/api', creditsRouter);
   app.use('/api', jobsRouter);
   app.use('/api', providersRouter);
-  app.use('/api', ownerRouter);
   app.use('/api', timelinesRouter);
+  app.use('/api', ownerRouter);
 
   const hasClient = fs.existsSync(path.join(publicDir, 'index.html'));
   if (hasClient) {

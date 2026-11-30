@@ -81,10 +81,13 @@ export function Shell() {
   );
 }
 
-export function TopBar({ title, actions }: { title: string; actions?: React.ReactNode }) {
+export function TopBar({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: React.ReactNode }) {
   return (
     <header className="topbar">
-      <div className="topbar-title">{title}</div>
+      <div className="topbar-title">
+        {title}
+        {subtitle && <span className="topbar-subtitle">{subtitle}</span>}
+      </div>
       <div className="topbar-actions">{actions}</div>
     </header>
   );

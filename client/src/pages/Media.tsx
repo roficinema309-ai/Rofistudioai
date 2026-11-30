@@ -93,7 +93,7 @@ export function MediaPage() {
       <div className="content">
         <ErrorAlert error={assets.error} />
         {error && <Alert kind="error">{error}</Alert>}
-        {notice && <Alert kind="success">{notice}</Alert>}
+        {notice && <Alert kind="ok">{notice}</Alert>}
 
         <Card title={t('media.upload')} subtitle={t('media.storageHint')}>
           <div className="form-row">

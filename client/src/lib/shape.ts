@@ -14,7 +14,7 @@ export function pick<T = unknown>(row: unknown, key: string): T | undefined {
   return value === null ? undefined : (value as T);
 }
 
-export function pickAll<T = unknown>(rows: unknown, key: string): T[] {
+export function pickAll<T = unknown>(rows: unknown, _key?: string): T[] {
   return Array.isArray(rows) ? (rows as T[]) : [];
 }
 

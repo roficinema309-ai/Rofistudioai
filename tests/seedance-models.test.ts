@@ -59,8 +59,11 @@ test('accepts a supported text-to-video request', () => {
 
 test('rejects a duration the specific version does not support', () => {
   const problems = validateSeedanceRequest(lite, request({ durationSeconds: 15 }));
-  assert.equal(problems.length, 1);
-  assert.match(problems[0]!, /supports 4, 8, 12 seconds/);
+  // Two independent reasons are reported: not in the supported list, and above
+  // the version maximum. Both must mention the version's own limits.
+  assert.ok(problems.length >= 1);
+  assert.ok(problems.some((problem) => /supports 4, 8, 12 seconds/.test(problem)));
+  assert.ok(problems.some((problem) => /at most 12s/.test(problem)));
 });
 
 test('rejects a request with neither prompt nor first frame', () => {

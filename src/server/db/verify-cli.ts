@@ -55,6 +55,8 @@ async function main(): Promise<void> {
       )
     ).rows[0];
     if (!who) throw new Error('could not read the current database role');
+
+    const appRole = (
       await client.query<AppRoleFacts>(
         `select rolsuper, rolbypassrls from pg_roles where rolname = 'rofi_app'`,
       )
@@ -67,8 +69,7 @@ async function main(): Promise<void> {
       try {
         await client.query('begin');
         await client.query('set local role rofi_app');
-        switchedTo = (await client.query<{ current_user: string }>('select current_user')).rows[0]
-          .current_user;
+        switchedTo = (await client.query<{ current_user: string }>('select current_user')).rows[0]?.current_user ?? null;
       } catch (error) {
         problems.push(
           `SET LOCAL ROLE rofi_app failed, so user-scoped queries fall back to the session role: ${

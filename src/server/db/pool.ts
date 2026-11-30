@@ -68,6 +68,36 @@ export type Queryable = Pick<pg.PoolClient, 'query'>;
 
 type ContextOptions = { userId?: string | null; isOwner?: boolean; system?: boolean };
 
+/**
+ * PostgreSQL exempts superusers, BYPASSRLS roles and (without FORCE) table
+ * owners from row level security. Managed providers often hand out exactly such
+ * a connection string, which would silently disable every policy in 0002.
+ * User-scoped transactions therefore switch to the dedicated non-privileged
+ * role created by migration 0005; trusted contexts keep the session role.
+ */
+const APP_DB_ROLE = process.env.APP_DB_ROLE ?? 'rofi_app';
+let appRoleWarningLogged = false;
+
+async function switchToAppRole(client: pg.PoolClient, options: ContextOptions): Promise<void> {
+  if (!options.userId) return;
+  if (!/^[a-z_][a-z0-9_]*$/.test(APP_DB_ROLE)) {
+    logger.error('database.rls_role_invalid', { role: APP_DB_ROLE });
+    return;
+  }
+  try {
+    await client.query(`set local role ${APP_DB_ROLE}`);
+  } catch (error) {
+    if (!appRoleWarningLogged) {
+      appRoleWarningLogged = true;
+      logger.warn('database.rls_role_unavailable', {
+        role: APP_DB_ROLE,
+        hint: 'Run migrations so the non-privileged app role exists. Until then row level security is not enforced for this connection.',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+}
+
 async function runInContext<T>(options: ContextOptions, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await getPool().connect();
   try {
@@ -78,6 +108,7 @@ async function runInContext<T>(options: ContextOptions, fn: (client: pg.PoolClie
               set_config('app.system', $3, true)`,
       [options.userId ?? '', options.isOwner ? 'on' : 'off', options.system ? 'on' : 'off'],
     );
+    await switchToAppRole(client, options);
     const result = await fn(client);
     await client.query('commit');
     return result;

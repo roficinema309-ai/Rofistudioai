@@ -93,7 +93,7 @@ async function main(): Promise<void> {
                       and not c.relforcerowsecurity
                       and c.relname <> 'schema_migrations'
                   ),
-                  '{}'
+                  '{}'::text[]
                 ) as unforced
            from pg_class c
            join pg_namespace n on n.oid = c.relnamespace
